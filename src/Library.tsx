@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import {
   ChevronDown,
   FileVideo,
@@ -12,6 +12,8 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { type Engine, type Media, clock, bytes, gpuNames } from './model'
+
+import { makeTree, markFiles, type Branch } from './tree'
 
 function FolderArt() {
   return (
@@ -69,6 +71,8 @@ function Thumbnail({ media }: { media: Media }) {
 type Props = {
   items: Media[]
   selected?: Media
+  checked: Set<string>
+  check: (paths: Set<string>) => void
   engine?: Engine
   busy: boolean
   pick: (m: Media) => void
@@ -76,7 +80,47 @@ type Props = {
   add: (items: Media[]) => void
   fail: (s: string) => void
 }
-export function Library({ items, selected, engine, busy, pick, remove, add, fail }: Props) {
+function Checkbox({
+  count,
+  total,
+  label,
+  disabled,
+  change,
+}: {
+  count: number
+  total: number
+  label: string
+  disabled: boolean
+  change: (on: boolean) => void
+}) {
+  return (
+    <input
+      className="selectFile"
+      type="checkbox"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      checked={count > 0 && count === total}
+      ref={(el) => {
+        if (el) el.indeterminate = count > 0 && count < total
+      }}
+      onChange={(event) => change(event.target.checked)}
+    />
+  )
+}
+
+export function Library({
+  items,
+  selected,
+  engine,
+  busy,
+  pick,
+  remove,
+  add,
+  fail,
+  checked,
+  check,
+}: Props) {
   const [loading, setLoading] = useState(false),
     [drag, setDrag] = useState(false)
   const [fold, setFold] = useState<string[]>([])
@@ -96,10 +140,72 @@ export function Library({ items, selected, engine, busy, pick, remove, add, fail
       setLoading(false)
     }
   }
-  const groups = new Map<string, Media[]>()
-  for (const m of items) {
-    if (!groups.has(m.folder)) groups.set(m.folder, [])
-    groups.get(m.folder)!.push(m)
+  const groups = useMemo(() => makeTree(items), [items])
+  function branch(node: Branch, depth = 0) {
+    const collapsed = fold.includes(node.key)
+    const n = node.members.reduce((count, m) => count + Number(checked.has(m.path)), 0)
+    return (
+      <section
+        key={node.key}
+        className="branch"
+        style={{ '--indent': Math.min(5, depth) * 12 + 'px' } as React.CSSProperties}
+      >
+        <div className="treeRow">
+          <Checkbox
+            count={n}
+            total={node.members.length}
+            label={'选择文件夹 ' + node.name}
+            disabled={busy}
+            change={(on) => check(markFiles(checked, node.members, on))}
+          />
+          <button
+            className="group"
+            title={node.members[0].root || node.name}
+            aria-expanded={!collapsed}
+            onClick={() => setFold(collapsed ? fold.filter((k) => k !== node.key) : [...fold, node.key])}
+          >
+            <ChevronDown className={collapsed ? 'fold' : ''} />
+            <Folder />
+            <strong className="ellipsis">{node.name}</strong>
+            <span>
+              {n ? n + '/' : ''}
+              {node.members.length}
+            </span>
+          </button>
+        </div>
+        {!collapsed && (
+          <>
+            {node.files.map((m) => (
+              <div key={m.path} className={'file ' + (m.path === selected?.path ? 'selected' : '')}>
+                <Checkbox
+                  count={Number(checked.has(m.path))}
+                  total={1}
+                  label={'选择 ' + m.name}
+                  disabled={busy}
+                  change={(on) => check(markFiles(checked, [m], on))}
+                />
+                <button disabled={busy} className="fileInfo" onClick={() => pick(m)} title={m.path}>
+                  <Thumbnail media={m} />
+                  <div className="info">
+                    <strong className="ellipsis">{m.name}</strong>
+                    <span>{bytes(m.size)}</span>
+                  </div>
+                </button>
+                <button
+                  disabled={busy || loading}
+                  title={'移除 ' + m.name}
+                  className="icon"
+                  onClick={() => remove(m)}
+                >
+                  <X />
+                </button>
+              </div>
+            ))}
+            {Array.from(node.children.values(), (child) => branch(child, depth + 1))}
+          </>
+        )}
+      </section>
+    )
   }
   return (
     <aside className="library card">
@@ -140,45 +246,28 @@ export function Library({ items, selected, engine, busy, pick, remove, add, fail
           </button>
         </div>
       </div>
-      <div className="files">
-        {Array.from(groups, ([path, files]) => (
-          <section key={path}>
-            <button
-              className="group"
+      {items.length > 0 && (
+        <div className="batchBar row">
+          <label>
+            <Checkbox
+              count={checked.size}
+              total={items.length}
+              label="全选"
               disabled={busy}
-              title={path}
-              onClick={() =>
-                setFold(fold.includes(path) ? fold.filter((p) => p !== path) : [...fold, path])
-              }
-            >
-              <ChevronDown className={fold.includes(path) ? 'fold' : ''} />
-              <Folder />
-              <strong className="ellipsis">{path.split(/[\\/]/).pop() || path}</strong>
-              <span>{files.length}</span>
+              change={(on) => check(markFiles(checked, items, on))}
+            />
+            全选
+          </label>
+          {checked.size > 0 ? (
+            <button className="link ml" disabled={busy} onClick={() => check(new Set())}>
+              已选 {checked.size} 项 · 取消选择
             </button>
-            {!fold.includes(path) &&
-              files.map((m) => (
-                <div key={m.path} className={'file ' + (m === selected ? 'selected' : '')}>
-                  <button disabled={busy} className="fileInfo" onClick={() => pick(m)} title={m.path}>
-                    <Thumbnail media={m} />
-                    <div className="info">
-                      <strong className="ellipsis">{m.name}</strong>
-                      <span>{bytes(m.size)}</span>
-                    </div>
-                  </button>
-                  <button
-                    disabled={busy || loading}
-                    title={'移除 ' + m.name}
-                    className="icon"
-                    onClick={() => remove(m)}
-                  >
-                    <X />
-                  </button>
-                </div>
-              ))}
-          </section>
-        ))}
-      </div>
+          ) : (
+            <span className="ml">勾选以批量处理</span>
+          )}
+        </div>
+      )}
+      <div className="files">{Array.from(groups.values(), (g) => branch(g))}</div>
       <footer className="engine">
         <div className="row">
           {!engine ? <LoaderCircle className="spin" /> : engine.error ? <X /> : <CircleCheck />}

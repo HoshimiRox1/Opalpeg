@@ -31,8 +31,8 @@ const modes = {
   split: [
     '原流分离',
     '兼容模式',
-    '直接提取首个视频流和音频流，音频保存为 MKA。',
-    '保留原始画面，音频转为 AAC 256 kbps。',
+    '直接复制所选媒体流，音频保存为 MKA。',
+    '音频转为 AAC 256 kbps，画面无需转码。',
   ],
   merge: [
     '快速合成',
@@ -141,7 +141,16 @@ export function SettingsPanel({ tool, s, set, range, change, time, seek, media, 
   const gpu = tool === 'compress' || (tool === 'trim' && s.fine)
   return (
     <>
-      {!!mode.length && (
+      {tool === 'split' && (
+        <Choice label="分离内容">
+          <select value={s.splitOutput} onChange={(e) => set({ splitOutput: e.target.value })}>
+            <option value="全部">画面和音频</option>
+            <option>仅音频</option>
+            <option>仅画面</option>
+          </select>
+        </Choice>
+      )}
+      {!!mode.length && !(tool === 'split' && s.splitOutput === '仅画面') && (
         <div className="mode">
           <div className="segments">
             {[false, true].map((fine, i) => (
@@ -278,9 +287,15 @@ export function SettingsPanel({ tool, s, set, range, change, time, seek, media, 
         <div className="field">
           输出文件
           <p>
-            无声视频 · {media?.name.split('.').pop()?.toUpperCase()}
-            <br />
-            独立音频 · {s.fine ? 'M4A' : 'MKA'}
+            <span>
+              {s.splitOutput !== '仅音频' && (
+                <>
+                  无声视频 · 与源文件同格式
+                  <br />
+                </>
+              )}
+              {s.splitOutput !== '仅画面' && <>独立音频 · {s.fine ? 'M4A' : 'MKA'}</>}
+            </span>
           </p>
         </div>
       )}

@@ -36,6 +36,8 @@ function bounded(n: number, min: number, max: number) {
 }
 export function planJob(j: Job, m: Media, dir: string, engine: Engine, exe: string): Plan {
   const { name, ext } = path.parse(m.path)
+  // Only the scanner can supply directory names. Never join user-specified job paths.
+  if (j.batch && m.folders) dir = path.join(dir, ...m.folders)
   const isRange = j.tool === 'trim' || j.tool === 'gif'
   const needsEncoder = j.tool === 'compress' || (j.tool === 'trim' && j.fine)
   const gpu = engine.devices.find((g) => !j.gpu || g === j.gpu)
@@ -122,11 +124,15 @@ export function planJob(j: Job, m: Media, dir: string, engine: Engine, exe: stri
       output(label, ext)
       break
     case 'split':
-      if (!m.audio) error = '当前素材没有音轨，请选择带声音的视频。'
-      args.push(...video, '-c:v', 'copy')
-      output(label, ext)
-      args.push('-map', '0:a:0', ...(j.fine ? ['-c:a', 'aac', '-b:a', '256k'] : ['-c:a', 'copy']))
-      output('音频', j.fine ? '.m4a' : '.mka')
+      if (j.splitOutput !== '仅音频') {
+        args.push(...video, '-c:v', 'copy')
+        output(label, ext)
+      }
+      if (j.splitOutput !== '仅画面') {
+        if (!m.audio) error = '当前素材没有音轨，请选择带声音的视频。'
+        args.push('-map', '0:a:0', ...(j.fine ? ['-c:a', 'aac', '-b:a', '256k'] : ['-c:a', 'copy']))
+        output('音频', j.fine ? '.m4a' : '.mka')
+      }
       break
     case 'merge':
       if (!j.audio) error = '请选择要合成的音频文件。'

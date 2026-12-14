@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer as ipc, webUtils } from 'electron'
-import type { Bridge } from '../src/model'
+import type { Bridge, TaskProgress } from '../src/model'
 const bridge: Bridge = {
   init: () => ipc.invoke('init'),
   engine: () => ipc.invoke('engine'),
@@ -9,13 +9,14 @@ const bridge: Bridge = {
       kind,
       files?.map((file) => webUtils.getPathForFile(file))
     ),
+  forget: (input) => ipc.send('forget', input),
   chooseAudio: () => ipc.invoke('audio'),
   directory: () => ipc.invoke('directory'),
   openDirectory: () => ipc.invoke('open'),
   preview: (job) => ipc.invoke('preview', job),
-  run: (job) => ipc.invoke('run', job),
+  run: (jobs) => ipc.invoke('run', jobs),
   progress(fn) {
-    const handler = (_: unknown, value: number) => fn(value)
+    const handler = (_: unknown, value: TaskProgress) => fn(value)
     ipc.on('progress', handler)
     return () => {
       ipc.off('progress', handler)

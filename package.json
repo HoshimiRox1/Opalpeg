@@ -1,7 +1,7 @@
 {
   "name": "opalpeg",
   "productName": "Opalpeg",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "本地视频工具箱",
   "private": true,
   "main": "dist/main.cjs",

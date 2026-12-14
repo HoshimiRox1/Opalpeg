@@ -19,6 +19,8 @@ export interface Media {
   url: string
   name: string
   folder: string
+  root?: string
+  folders?: string[]
   size: number
   duration: number
   width: number
@@ -43,12 +45,14 @@ export const defaults = {
   width: 480,
   loop: true,
   onlyAV: true,
+  splitOutput: '全部',
   gpu: '' as GPU | '',
 }
 export type Settings = typeof defaults
 export interface Job extends Settings, Range {
   tool: Tool
   input: string
+  batch?: boolean
 }
 export interface Plan {
   args: string[]
@@ -57,18 +61,32 @@ export interface Plan {
   command: string
   error?: string
 }
+export interface QueueReport {
+  succeeded: number
+  outputs: string[]
+  failures: { input: string; message: string }[]
+  cancelled: boolean
+}
+export interface TaskProgress {
+  input: string
+  index: number
+  total: number
+  percent: number
+  command?: string
+}
 export interface Bridge {
   init(): Promise<{ dir: string; samples: Media[] }>
   engine(): Promise<Engine>
   importFiles(kind: 'files' | 'folder' | 'drop', files?: File[]): Promise<Media[]>
+  forget(input?: string): void
   chooseAudio(): Promise<string>
   directory(): Promise<string>
   openDirectory(): Promise<string>
   preview(job: Job): Promise<Plan>
-  run(job: Job): Promise<string[]>
+  run(jobs: Job[]): Promise<QueueReport>
   makePreview(input: string): Promise<string>
   cancel(): void
-  progress(fn: (percent: number) => void): () => void
+  progress(fn: (task: TaskProgress) => void): () => void
   control(action: 'min' | 'max' | 'close'): void
 }
 declare global {

@@ -3,14 +3,17 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { rmSync } from 'node:fs'
 import { mkdir, mkdtemp } from 'node:fs/promises'
-import { defaults, type Job, type Media, type Plan } from '../src/model'
+import { defaults, type Job, type Media, type TaskProgress } from '../src/model'
 import { detect, extensions, Runner, scan } from './runtime'
+import { ExportQueue } from './queue'
+import { organize } from './library'
 import { planJob } from './commands'
 
 const root = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath()
 const exe = path.join(root, 'bin', 'ffmpeg.exe')
 let dir = path.join(root, 'outputs')
 const runner = new Runner()
+const queue = new ExportQueue(runner)
 const library = new Map<string, Media>()
 const audios = new Set<string>()
 
@@ -35,8 +38,9 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.once('ready-to-show', () => win.show())
+  const active = () => queue.active || runner.active
   win.on('close', (e) => {
-    if (runner.active) {
+    if (active()) {
       e.preventDefault()
       if (
         dialog.showMessageBoxSync(win, {
@@ -45,9 +49,9 @@ app.whenReady().then(() => {
           message: '正在导出，是否退出？',
         }) === 1
       ) {
-        runner.cancel()
+        queue.cancel()
         const check = setInterval(() => {
-          if (!runner.active) {
+          if (!active()) {
             clearInterval(check)
             win.destroy()
           }
@@ -58,8 +62,16 @@ app.whenReady().then(() => {
   const engine = detect(exe)
   async function load(paths: string[], sample = false) {
     const items = await scan(exe, paths, sample)
-    for (const item of items) library.set(item.path, item)
-    return items
+    if (!items.length) return []
+    const all = organize([...library.values()], items)
+    library.clear()
+    for (const item of all) library.set(item.path, item)
+    // Put the selected import first while retaining the hierarchy of prior imports.
+    const incoming = new Set(items.map((item) => item.path))
+    return [
+      ...all.filter((item) => incoming.has(item.path)),
+      ...all.filter((item) => !incoming.has(item.path)),
+    ]
   }
   ipcMain.handle('init', async () => ({
     dir,
@@ -81,6 +93,10 @@ app.whenReady().then(() => {
     const imported = await load(filePaths)
     if (!imported.length) throw Error('没有找到可读取的视频，请检查文件和格式。')
     return imported
+  })
+  ipcMain.on('forget', (_, input?: string) => {
+    if (input) library.delete(input)
+    else library.clear()
   })
   ipcMain.handle('audio', async () => {
     const { filePaths } = await dialog.showOpenDialog(win, {
@@ -126,18 +142,15 @@ app.whenReady().then(() => {
     return planJob(job, item, dir, await engine, exe)
   }
   ipcMain.handle('preview', (_, job) => plan(job))
-  const execute = (operation: Plan) =>
-    runner
-      .start(exe, operation, (value) => {
-        if (!win.isDestroyed()) {
-          win.webContents.send('progress', value)
-          win.setProgressBar(value / 100)
-        }
-      })
-      .finally(() => {
-        if (!win.isDestroyed()) win.setProgressBar(-1)
-      })
-  ipcMain.handle('run', async (_, job) => execute(await plan(job)))
+  function update(task: TaskProgress) {
+    if (win.isDestroyed()) return
+    win.webContents.send('progress', task)
+    win.setProgressBar((task.index + task.percent / 100) / task.total)
+  }
+  function finish() {
+    if (!win.isDestroyed()) win.setProgressBar(-1)
+  }
+  ipcMain.handle('run', (_, jobs: Job[]) => queue.run(exe, jobs, plan, update).finally(finish))
   let cache: string | undefined
   ipcMain.handle('make-preview', async (_, input: string) => {
     const m = library.get(input)
@@ -152,7 +165,11 @@ app.whenReady().then(() => {
       start: 0,
       end: m.duration,
     }
-    const [file] = await execute(planJob(job, m, cache, await engine, exe))
+    const [file] = await runner
+      .start(exe, planJob(job, m, cache, await engine, exe), (percent) =>
+        update({ input, index: 0, total: 1, percent })
+      )
+      .finally(finish)
     return pathToFileURL(file).href
   })
   app.on('will-quit', () => {
@@ -163,7 +180,7 @@ app.whenReady().then(() => {
         /* OS temp directory can be in use */
       }
   })
-  ipcMain.on('cancel', () => runner.cancel())
+  ipcMain.on('cancel', () => queue.cancel())
   ipcMain.on('control', (_, action) => {
     if (action === 'close') win.close()
     if (action === 'min') win.minimize()

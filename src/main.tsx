@@ -30,10 +30,12 @@ import {
   type Engine,
   type Settings,
   type Plan,
+  type TaskProgress,
   type Range,
   defaultSettings,
   tools,
 } from './model'
+import { getRange, jobsFor, summarize } from './batch'
 import { Library } from './Library'
 import { Player } from './Player'
 import { Timeline } from './Timeline'
@@ -117,7 +119,9 @@ function Toolbar({ tool, choose, busy }: { tool: Tool; choose: (t: Tool) => void
             <kbd>{a}</kbd>
           </div>
         ))}
-        <p>拖动时间轴两端选择范围，时间框支持输入秒数或时分秒。每次处理当前素材，重名文件自动编号。</p>
+        <p>
+          拖动时间轴两端选择范围，时间框支持输入秒数或时分秒。未勾选时处理当前素材。勾选视频或文件夹后，按目录批量导出，重名文件自动编号。
+        </p>
         <p>精确剪辑和压缩需要可用的 GPU 编码器。自动解码、滤镜、音频处理与 GIF 生成可能使用 CPU。</p>
       </dialog>
     </header>
@@ -165,12 +169,25 @@ function App() {
   const [plan, preview] = useState<Plan>(),
     [progress, percent] = useState(0),
     [busy, processing] = useState(false)
+  const [checked, check] = useState(new Set<string>())
+  const [current, showTask] = useState<TaskProgress>()
+  const [batchRate, setBatchRate] = useState<number>()
+  const batch = checked.size > 0
+  const targets = useMemo(
+    () => (batch ? items.filter((m) => checked.has(m.path)) : media ? [media] : []),
+    [batch, checked, items, media]
+  )
   const [result, status] = useState<Result>()
   const video = useRef<HTMLVideoElement>(null)
   const ranged = tool === 'trim' || tool === 'gif'
   const id = tool + ':' + media?.path
-  const key = tool === 'compress' ? id : tool
-  const s = useMemo(() => options[key] || defaultSettings(tool, media), [options, key, tool, media])
+  const key = tool === 'compress' && !batch ? id : tool
+  const autoRate = batch && tool === 'compress' && batchRate === undefined
+  const s = useMemo(() => {
+    const defaults = defaultSettings(tool, media)
+    const saved = options[key] || defaults
+    return batch && tool === 'compress' ? { ...saved, bitrate: batchRate ?? defaults.bitrate } : saved
+  }, [options, key, tool, media, batch, batchRate])
   const [converting, convert] = useState(false)
   const [proxies, setProxies] = useState<Record<string, string>>({})
   const playable = useMemo(
@@ -193,20 +210,17 @@ function App() {
       percent(0)
     }
   }
-  const range = useMemo(
-    () =>
-      ranges[id] ||
-      (media?.sample && media.name === 'coast.mp4' && ranged
-        ? { start: 3, end: 19 }
-        : { start: 0, end: media?.duration || 0 }),
-    [ranges, id, media, ranged]
+  const range = useMemo(() => getRange(media, tool, ranges), [media, tool, ranges])
+  const jobs = useMemo(
+    () => jobsFor(targets, batch, tool, s, ranges, autoRate),
+    [targets, batch, tool, s, ranges, autoRate]
   )
-  const job = useMemo(
-    () => media && { ...s, ...range, tool, input: media.path },
-    [media, s, tool, range]
-  )
+  const job = jobs.find((j) => j.input === media?.path) || jobs[0]
+  const silentCount =
+    tool === 'split' && s.splitOutput !== '仅画面' ? targets.filter((m) => !m.audio).length : 0
   function reset() {
     status(undefined)
+    showTask(undefined)
     percent(0)
   }
   function fail(message: string) {
@@ -227,7 +241,7 @@ function App() {
       .init()
       .then(({ samples, dir }) => {
         directory(dir)
-        list((prev) => [...prev, ...samples])
+        list((prev) => (prev.length ? prev : samples))
         select((prev) => prev || samples[0])
       })
       .catch((e) => fail(formatError(e)))
@@ -235,7 +249,10 @@ function App() {
       .engine()
       .then(engineState)
       .catch((e) => fail(formatError(e)))
-    return opal.progress(percent)
+    return opal.progress((task) => {
+      showTask((last) => ({ ...task, command: task.command ?? last?.command }))
+      percent(Math.floor((task.index * 100 + task.percent) / task.total))
+    })
   }, [])
   useEffect(() => {
     let active = true
@@ -256,6 +273,9 @@ function App() {
   function remove(m?: Media) {
     const next = m ? items.filter((v) => v !== m) : []
     list(next)
+    opal.forget(m?.path)
+    check(new Set([...checked].filter((p) => m && p !== m.path)))
+    reset()
     if (!m || m === media) pick(next[0])
     if (!m) {
       setRanges({})
@@ -266,12 +286,13 @@ function App() {
       )
   }
   async function run() {
-    if (!job || !plan || plan.error) return
+    if (!job || !plan || error || busy) return
     processing(true)
     reset()
     try {
-      const files = await opal.run(job)
-      status({ ok: true, message: files.map((p) => p.split(/[\\/]/).pop()).join('、') })
+      const report = await opal.run(jobs)
+      status(summarize(report, jobs.length, batch))
+      if (!report.cancelled) percent(100)
     } catch (e) {
       fail(formatError(e))
       percent(0)
@@ -279,7 +300,9 @@ function App() {
       processing(false)
     }
   }
-  const error = engine?.error || plan?.error
+  const error =
+    engine?.error || (batch && silentCount > 0 && silentCount < jobs.length ? undefined : plan?.error)
+  const command = busy && !converting && current?.command ? current.command : plan?.command || ''
   return (
     <>
       <Toolbar
@@ -294,15 +317,21 @@ function App() {
         <Library
           items={items}
           selected={media}
+          checked={checked}
+          check={(paths) => {
+            check(paths)
+            reset()
+          }}
           engine={engine}
           busy={busy}
           fail={fail}
           remove={remove}
           pick={pick}
           add={(arr) => {
-            const seen = new Set(items.map((m) => m.path))
-            list((prev) => [...arr.filter((m) => !seen.has(m.path)), ...prev])
-            pick(items.find((m) => m.path === arr[0].path) || arr[0])
+            list(arr)
+            pick(arr[0])
+            const paths = new Set(arr.map((m) => m.path))
+            check((prev) => new Set([...prev].filter((p) => paths.has(p))))
           }}
         />
         <article>
@@ -337,7 +366,7 @@ function App() {
               setRanges((prev) => ({ ...prev, [id]: r }))
             }}
           />
-          <Command text={plan?.command || ''} />
+          <Command text={command} />
         </article>
         <aside className="card side">
           <div className="row sideTitle">
@@ -348,6 +377,7 @@ function App() {
               className="icon ml"
               disabled={busy}
               onClick={() => {
+                if (batch && tool === 'compress') setBatchRate(undefined)
                 configure({ ...options, [key]: defaultSettings(tool, media) })
                 setRanges({ ...ranges, [id]: { start: 0, end: media?.duration || 0 } })
                 reset()
@@ -356,11 +386,26 @@ function App() {
               <RotateCcw />
             </button>
           </div>
-          <fieldset disabled={busy} className="form">
+          <fieldset key={tool} disabled={busy} className="form">
+            {batch && (
+              <div className="batchNote">
+                <b>已勾选 {jobs.length} 个视频</b>
+                {ranged
+                  ? '各视频分别设置时间区间，其余参数共用。'
+                  : tool === 'merge'
+                    ? '所有视频使用同一条外部音轨。'
+                    : autoRate
+                      ? '自动按源文件估算码率，拖动滑块可统一设置。'
+                      : silentCount
+                        ? '有 ' + silentCount + ' 个视频没有音轨。其他视频将继续处理。'
+                        : '按下方设置依次处理，保留源目录结构。'}
+              </div>
+            )}
             <SettingsPanel
               tool={tool}
               s={s}
               set={(v) => {
+                if (batch && tool === 'compress' && v.bitrate !== undefined) setBatchRate(v.bitrate)
                 configure({ ...options, [key]: { ...s, ...v } })
                 reset()
               }}
@@ -376,6 +421,12 @@ function App() {
             />
           </fieldset>
           <div className="export">
+            {batch && (
+              <div className="exportHint">
+                <Folder />
+                按原文件夹层级导出
+              </div>
+            )}
             <div className="row">
               导出目录
               <button
@@ -408,7 +459,7 @@ function App() {
             </button>
             {result && (
               <div className={'message ' + (result.ok ? 'ok' : '')}>
-                <div>{result.ok ? '已导出 ' + result.message : result.message}</div>
+                <div>{result.ok && !batch ? '已导出 ' + result.message : result.message}</div>
                 <button className="icon" onClick={reset}>
                   <X />
                 </button>
@@ -420,8 +471,21 @@ function App() {
                 {error}
               </div>
             )}
+            {busy && !converting && batch && current && (
+              <div className="currentFile ellipsis" title={current.input}>
+                {current.input.split(/[\\/]/).pop()} · {current.percent}%
+              </div>
+            )}
             <div className="row status">
-              {converting ? '正在生成预览…' : busy ? '正在处理…' : result?.ok ? '处理完成' : '处理进度'}
+              {busy && !converting && batch && current
+                ? '第 ' + (current.index + 1) + ' / ' + current.total + ' 项'
+                : converting
+                  ? '正在生成预览…'
+                  : busy
+                    ? '正在处理…'
+                    : result?.ok
+                      ? '处理完成'
+                      : '处理进度'}
               <span className="ml">{progress}%</span>
             </div>
             <progress value={progress} max="100" />
@@ -433,12 +497,14 @@ function App() {
               {busy ? (
                 <>
                   <Square />
-                  取消处理
+                  {batch && !converting ? '取消全部' : '取消处理'}
                 </>
               ) : (
                 <>
                   <Download />
-                  开始{tool === 'gif' ? '制作 GIF' : titles[tool]}
+                  {batch ? '批量' : '开始'}
+                  {tool === 'gif' ? '制作 GIF' : titles[tool]}
+                  {batch ? '（' + jobs.length + '）' : ''}
                 </>
               )}
             </button>

@@ -65,18 +65,20 @@ export function parseMedia(text: string) {
   }
 }
 export async function scan(exe: string, paths: string[], sample = false) {
-  const files = new Set<string>()
-  async function visit(file: string) {
+  const files = new Map<string, string>()
+  async function visit(file: string, root?: string) {
     const info = await stat(file).catch(() => null)
     if (info?.isDirectory()) {
       const list = await readdir(file, { withFileTypes: true }).catch(() => [])
       for (const child of list)
-        if (child.isDirectory() || child.isFile()) await visit(path.join(file, child.name))
-    } else if (info?.isFile() && extensions.includes(path.extname(file).slice(1).toLowerCase()))
-      files.add(file)
+        if (child.isDirectory() || child.isFile()) await visit(path.join(file, child.name), root || file)
+    } else if (info?.isFile() && extensions.includes(path.extname(file).slice(1).toLowerCase())) {
+      const source = root || path.dirname(file)
+      if (!files.has(file) || source.length < files.get(file)!.length) files.set(file, source)
+    }
   }
-  for (const p of paths) if (path.isAbsolute(p)) await visit(p)
-  const entries = [...files]
+  for (const p of paths) if (path.isAbsolute(p)) await visit(path.normalize(p))
+  const entries = [...files.keys()]
   const result: Media[] = []
   let cursor = 0
   async function worker() {
@@ -91,6 +93,7 @@ export async function scan(exe: string, paths: string[], sample = false) {
         result[i] = {
           ...info,
           path: file,
+          root: files.get(file),
           url: pathToFileURL(file).href,
           name: path.basename(file),
           folder: sample ? '示例素材' : path.dirname(file),
