@@ -1,0 +1,46 @@
+name: Build Windows portable package
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run pack:win
+      - name: Verify and attach archive to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $draft = gh release view $env:TAG --json isDraft --jq .isDraft
+          if ($draft -ne 'true') { throw 'An existing draft release is required.' }
+          $build = (Get-ChildItem -Directory release/build-* | Select-Object -First 1).FullName
+          $app = Join-Path $build Opalpeg
+          if ((Get-FileHash "$app/bin/ffmpeg.exe").Hash -ne (Get-FileHash bin/ffmpeg.exe).Hash) { throw 'FFmpeg mismatch' }
+          if (!(Test-Path "$app/Opalpeg.exe")) { throw 'Missing executable' }
+          7z a -tzip -mx=5 Opalpeg-Windows-x64.zip "$app"
+          if ($LASTEXITCODE) { throw 'ZIP creation failed' }
+          7z t Opalpeg-Windows-x64.zip
+          if ($LASTEXITCODE) { throw 'ZIP verification failed' }
+          Get-FileHash Opalpeg-Windows-x64.zip | Format-List
+          gh release upload $env:TAG Opalpeg-Windows-x64.zip
