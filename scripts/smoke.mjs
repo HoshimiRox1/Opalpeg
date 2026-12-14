@@ -72,13 +72,44 @@ try {
   await page.waitForSelector('.message')
   assert.match(await page.locator('.message').innerText(), /成功 3 项 · 失败 1 项/)
   assert((await stat(join(out, '旅行日记/第一天/湖区/片段_已清理.mp4'))).size > 0)
-  await page.getByText(/取消选择/).click()
-  await page.locator('.file .icon').first().click()
-  assert.equal(await page.locator('.file').count(), 3)
+  // Removing a collapsed branch includes the previewed file and its hidden siblings.
+  const removeFolder = (name) =>
+    page.getByRole('button', { name: '移除文件夹 ' + name, exact: true }).click()
+  await page.locator('.fileInfo').filter({ hasText: '片段.mp4' }).last().click()
+  await page.locator('.group').filter({ hasText: '第一天' }).click()
+  await removeFolder('第一天')
+  assert.equal(await page.locator('.group').count(), 2)
+  assert.equal(await page.locator('.file input:checked').count(), 2)
+  assert.match(await page.locator('.caption').innerText(), /海岸.mp4/)
+  assert((await stat(join(paths[0], '第一天/湖区/片段.mp4'))).size > 0)
+
+  await removeFolder('旅行日记')
+  const survivor = join(paths[1], '海岸.mp4')
+  assert.equal(await page.locator('.fileInfo').getAttribute('title'), survivor)
+  assert.equal(await page.locator('.file input:checked').count(), 1)
+  assert((await stat(join(paths[0], '海岸.mp4'))).size > 0)
+  await removeFolder('旅行日记 (1)')
+  assert.equal(await page.locator('.file').count(), 0)
+  assert.equal(await page.locator('.player video').count(), 0)
+
+  // Re-import one file. Stale main-process entries must not reappear.
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ filePaths: [file] })
+  }, survivor)
+  await page.locator('.drop .solid').click()
+  await page.waitForSelector('.file')
+  assert.equal(await page.locator('.file').count(), 1)
+  assert.equal(await page.locator('.file input:checked').count(), 0)
+  await page.locator('.file .icon').click()
+  assert.equal(await page.locator('.file').count(), 0)
+  await page.locator('.drop .solid').click()
+  await page.waitForSelector('.file')
   await page.getByText('清空', { exact: true }).click()
   assert.equal(await page.locator('.file').count(), 0)
   assert.deepEqual(errors, [])
-  console.log('Folder selection, extraction, failure recovery and metadata cleanup passed.')
+  console.log(
+    'Folder selection, extraction, failure recovery, metadata cleanup and folder removal passed.'
+  )
 } finally {
   await app?.close()
   await rm(root, { recursive: true, force: true, maxRetries: 5 })

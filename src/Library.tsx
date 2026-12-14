@@ -76,7 +76,7 @@ type Props = {
   engine?: Engine
   busy: boolean
   pick: (m: Media) => void
-  remove: (m?: Media) => void
+  remove: (items: Media[]) => void
   add: (items: Media[]) => void
   fail: (s: string) => void
 }
@@ -141,6 +141,19 @@ export function Library({
     }
   }
   const groups = useMemo(() => makeTree(items), [items])
+  function removeButton(label: string, members: Media[]) {
+    return (
+      <button
+        disabled={busy || loading}
+        aria-label={label}
+        title={label + '（仅从素材库移除）'}
+        className="icon"
+        onClick={() => remove(members)}
+      >
+        <X />
+      </button>
+    )
+  }
   function branch(node: Branch, depth = 0) {
     const collapsed = fold.includes(node.key)
     const n = node.members.reduce((count, m) => count + Number(checked.has(m.path)), 0)
@@ -172,6 +185,7 @@ export function Library({
               {node.members.length}
             </span>
           </button>
+          {removeButton('移除文件夹 ' + node.name, node.members)}
         </div>
         {!collapsed && (
           <>
@@ -191,14 +205,7 @@ export function Library({
                     <span>{bytes(m.size)}</span>
                   </div>
                 </button>
-                <button
-                  disabled={busy || loading}
-                  title={'移除 ' + m.name}
-                  className="icon"
-                  onClick={() => remove(m)}
-                >
-                  <X />
-                </button>
+                {removeButton('移除 ' + m.name, [m])}
               </div>
             ))}
             {Array.from(node.children.values(), (child) => branch(child, depth + 1))}
@@ -212,7 +219,11 @@ export function Library({
       <div className="row">
         <h2>素材库</h2>
         <b className="count">{items.length}</b>
-        <button className="link ml" disabled={!items.length || busy || loading} onClick={() => remove()}>
+        <button
+          className="link ml"
+          disabled={!items.length || busy || loading}
+          onClick={() => remove(items)}
+        >
           <Trash2 />
           清空
         </button>

@@ -356,7 +356,7 @@ article {
 .file .icon {
   width: 21px;
 }
-.file .icon svg {
+.branch .icon svg {
   width: 15px;
   height: 15px;
 }
@@ -1170,6 +1170,7 @@ dialog p {
 }
 .treeRow {
   margin-left: calc(7px + var(--indent));
+  padding-right: 5px;
 }
 .branch .group {
   padding: 0;
@@ -1193,7 +1194,7 @@ dialog p {
 .branch .info {
   flex: 1;
 }
-.branch .file .icon {
+.branch .icon {
   width: 16px;
 }
 .branch .branch .file {

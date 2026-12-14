@@ -78,7 +78,7 @@ export interface Bridge {
   init(): Promise<{ dir: string; samples: Media[] }>
   engine(): Promise<Engine>
   importFiles(kind: 'files' | 'folder' | 'drop', files?: File[]): Promise<Media[]>
-  forget(input?: string): void
+  forget(inputs: string[]): void
   chooseAudio(): Promise<string>
   directory(): Promise<string>
   openDirectory(): Promise<string>

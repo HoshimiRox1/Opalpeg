@@ -94,9 +94,8 @@ app.whenReady().then(() => {
     if (!imported.length) throw Error('没有找到可读取的视频，请检查文件和格式。')
     return imported
   })
-  ipcMain.on('forget', (_, input?: string) => {
-    if (input) library.delete(input)
-    else library.clear()
+  ipcMain.on('forget', (_, inputs: string[]) => {
+    for (const input of inputs) library.delete(input)
   })
   ipcMain.handle('audio', async () => {
     const { filePaths } = await dialog.showOpenDialog(win, {

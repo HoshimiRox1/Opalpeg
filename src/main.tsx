@@ -270,20 +270,20 @@ function App() {
       active = false
     }
   }, [job, dir, result?.ok])
-  function remove(m?: Media) {
-    const next = m ? items.filter((v) => v !== m) : []
-    list(next)
-    opal.forget(m?.path)
-    check(new Set([...checked].filter((p) => m && p !== m.path)))
+  function remove(members: Media[]) {
+    const removed = new Set(members.map((item) => item.path))
+    const remaining = items.filter((item) => !removed.has(item.path))
+    opal.forget([...removed])
+    list(remaining)
+    check(new Set([...checked].filter((path) => !removed.has(path))))
+    if (media && removed.has(media.path)) select(remaining[0])
     reset()
-    if (!m || m === media) pick(next[0])
-    if (!m) {
-      setRanges({})
-      setProxies({})
-    } else
-      setRanges((prev) =>
-        Object.fromEntries(Object.entries(prev).filter(([key]) => !key.endsWith(':' + m.path)))
-      )
+
+    // Per-file settings use "tool:absolute path". Keep settings shared by the whole panel.
+    const keep = ([key]: [string, unknown]) => !removed.has(key.slice(key.indexOf(':') + 1))
+    setRanges((prev) => Object.fromEntries(Object.entries(prev).filter(keep)))
+    configure((prev) => Object.fromEntries(Object.entries(prev).filter(keep)))
+    setProxies((prev) => Object.fromEntries(Object.entries(prev).filter(([path]) => !removed.has(path))))
   }
   async function run() {
     if (!job || !plan || error || busy) return
