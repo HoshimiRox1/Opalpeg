@@ -66,3 +66,72 @@ test(
     }
   }
 )
+
+test(
+  'join ordered clips, handle quotes and mixed silent audio',
+  { skip: process.platform !== 'win32' && !process.env.TEST_FFMPEG },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "opal 旅行's-"))
+    try {
+      const runner = new Runner()
+      const clips = await scan(exe, [resolve('assets/sunset.mp4'), resolve('assets/coast.mp4')])
+      const [first] = clips
+      const job: Job = { ...defaults, tool: 'join', input: first.path, start: 0, end: 0 }
+      const engine = { version: '7', devices: [] }
+      const plan = planJob(job, first, dir, engine, exe, clips)
+      assert.equal(plan.error, undefined)
+      assert.ok(plan.manifest!.indexOf('sunset') < plan.manifest!.indexOf('coast'))
+      const [output] = await runner.start(exe, plan, () => {})
+      const [merged] = await scan(exe, [output])
+      assert.ok(Math.abs(merged.duration - plan.seconds) < 0.2 && merged.audio)
+      const [silent] = await runner.start(
+        exe,
+        planJob({ ...job, tool: 'trim', end: 1, mute: true }, first, dir, engine, exe),
+        () => {}
+      )
+      const mixed = await scan(exe, [silent, output])
+      assert.match(planJob(job, mixed[0], dir, engine, exe, mixed).error!, /兼容拼接/)
+      assert.ok(planJob({ ...job, fine: true }, mixed[0], dir, engine, exe, mixed).error)
+      const fine = planJob(
+        { ...job, fine: true },
+        mixed[0],
+        dir,
+        { ...engine, devices: ['h264_nvenc'] },
+        exe,
+        mixed
+      )
+      assert.ok(fine.args.includes('h264_nvenc'))
+      // Exercise the actual filter graph without needing an encoder on CI.
+      execFileSync(exe, [
+        '-v',
+        'error',
+        '-i',
+        silent,
+        '-t',
+        '1',
+        '-i',
+        output,
+        '-filter_complex',
+        fine.args[fine.args.indexOf('-filter_complex') + 1],
+        '-map',
+        '[v]',
+        '-map',
+        '[a]',
+        '-t',
+        '2',
+        '-f',
+        'null',
+        '-',
+      ])
+      const repeat = planJob(job, merged, dir, engine, exe, [merged, first])
+      await runner.start(exe, repeat, () => {})
+      const missing = { ...first, path: join(dir, 'missing.mp4') }
+      const broken = planJob(job, first, dir, engine, exe, [first, missing])
+      await assert.rejects(runner.start(exe, broken, () => {}))
+      await assert.rejects(stat(broken.outputs[0]), { code: 'ENOENT' })
+      assert.ok(!(await readdir(dir)).some((s) => s.startsWith('.opal-')))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+)

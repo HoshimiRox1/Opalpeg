@@ -69,6 +69,7 @@ function Thumbnail({ media }: { media: Media }) {
   )
 }
 type Props = {
+  joining: boolean
   items: Media[]
   selected?: Media
   checked: Set<string>
@@ -110,6 +111,7 @@ function Checkbox({
 }
 
 export function Library({
+  joining,
   items,
   selected,
   engine,
@@ -274,7 +276,7 @@ export function Library({
               已选 {checked.size} 项 · 取消选择
             </button>
           ) : (
-            <span className="ml">勾选以批量处理</span>
+            <span className="ml">{joining ? '按顺序勾选视频' : '勾选以批量处理'}</span>
           )}
         </div>
       )}

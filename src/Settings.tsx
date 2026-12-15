@@ -13,6 +13,7 @@ import {
 
 export const titles = {
   trim: '剪辑',
+  join: '拼接',
   compress: '压缩',
   clean: '清理',
   split: '分离',
@@ -20,6 +21,12 @@ export const titles = {
   gif: 'GIF',
 }
 const modes = {
+  join: [
+    '快速拼接',
+    '兼容拼接',
+    '免转码，编码、画幅和音轨需一致。',
+    'GPU 输出 MP4，按首段画幅补边并统一帧率，缺失音轨补静音。',
+  ],
   trim: ['快速剪辑', '精确剪辑', '免转码，起点可能提前至关键帧。', '使用 GPU 重新编码，精确到帧。'],
   compress: [
     '快速压缩',
@@ -138,7 +145,7 @@ export function SettingsPanel({ tool, s, set, range, change, time, seek, media, 
     seek(n)
   }
   const estimate = ((s.bitrate + (s.mute || !media?.audio ? 0 : 0.192)) * duration) / 8
-  const gpu = tool === 'compress' || (tool === 'trim' && s.fine)
+  const gpu = tool === 'compress' || ((tool === 'trim' || tool === 'join') && s.fine)
   return (
     <>
       {tool === 'split' && (
@@ -228,7 +235,7 @@ export function SettingsPanel({ tool, s, set, range, change, time, seek, media, 
           </Choice>
         </>
       )}
-      {(tool === 'trim' || tool === 'compress') && (
+      {(tool === 'trim' || tool === 'join' || tool === 'compress') && (
         <Toggle label="保留音频" value={!s.mute} onChange={(v) => set({ mute: !v })} />
       )}
       {gpu && (

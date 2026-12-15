@@ -1,5 +1,16 @@
+import { streamKey } from './join'
 import { execFile, spawn } from 'node:child_process'
-import { readdir, stat, mkdir, link, rm, mkdtemp, copyFile, constants } from 'node:fs/promises'
+import {
+  writeFile,
+  readdir,
+  stat,
+  mkdir,
+  link,
+  rm,
+  mkdtemp,
+  copyFile,
+  constants,
+} from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { type Media, type Engine, type Plan, gpuNames, type GPU } from '../src/model'
@@ -85,13 +96,14 @@ export async function scan(exe: string, paths: string[], sample = false) {
     while (cursor < entries.length) {
       const i = cursor++,
         file = entries[i]
-      const info = parseMedia(
-        (await inspect(exe, ['-protocol_whitelist', 'file,pipe', '-i', file])).text
-      )
+      const { text } = await inspect(exe, ['-protocol_whitelist', 'file,pipe', '-i', file])
+      const info = parseMedia(text)
       const size = (await stat(file).catch(() => null))?.size
       if (info && size && info.duration > 0)
         result[i] = {
           ...info,
+          streamKey: streamKey(text),
+          rotation: Number(text.match(/rotation of ([-.0-9]+)/)?.[1] || 0),
           path: file,
           root: files.get(file),
           url: pathToFileURL(file).href,
@@ -131,9 +143,12 @@ export class Runner {
       staging = await mkdtemp(path.join(path.dirname(plan.outputs[0]), '.opal-'))
       const files = new Map(plan.outputs.map((p) => [p, path.join(staging!, path.basename(p))]))
       if (cancelled) throw Error('已取消')
+      const list = path.join(staging, 'clips.ffconcat')
+      if (plan.manifest) await writeFile(list, plan.manifest)
+      if (cancelled) throw Error('已取消')
       const child = spawn(
         exe,
-        plan.args.map((a) => files.get(a) ?? a),
+        plan.args.map((a) => (a === 'clips.ffconcat' ? list : (files.get(a) ?? a))),
         { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
       )
       this.abort = () => {
@@ -158,6 +173,9 @@ export class Runner {
         child.once('error', reject)
         child.once('close', resolve)
       })
+      // FFmpeg can exit successfully after skipping a missing concat input.
+      if (plan.manifest && /Impossible to open|Error during demuxing/.test(log))
+        throw Error('拼接中断，请检查所有片段是否可读取。')
       if (cancelled || code !== 0) {
         throw Error(cancelled ? '已取消' : log.trim().slice(-1100) || 'FFmpeg 处理失败')
       }

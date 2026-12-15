@@ -9,6 +9,7 @@ const bridge: Bridge = {
       kind,
       files?.map((file) => webUtils.getPathForFile(file))
     ),
+  resume: () => ipc.invoke('resume'),
   forget: (inputs) => ipc.send('forget', inputs),
   chooseAudio: () => ipc.invoke('audio'),
   directory: () => ipc.invoke('directory'),

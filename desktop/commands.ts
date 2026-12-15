@@ -1,9 +1,11 @@
+import { compatible, joinFilter, manifestFor } from './join'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { type Job, type Plan, type GPU, type Engine, type Media } from '../src/model'
 
 const labels = {
   trim: '剪辑',
+  join: '拼接',
   compress: '压缩',
   clean: '已清理',
   split: '无声',
@@ -34,14 +36,32 @@ function bounded(n: number, min: number, max: number) {
   if (!Number.isFinite(n) || n < min || n > max) throw Error('参数超出范围')
   return n
 }
-export function planJob(j: Job, m: Media, dir: string, engine: Engine, exe: string): Plan {
+export function planJob(
+  j: Job,
+  m: Media,
+  dir: string,
+  engine: Engine,
+  exe: string,
+  clips: Media[] = []
+): Plan {
   const { name, ext } = path.parse(m.path)
   // Only the scanner can supply directory names. Never join user-specified job paths.
-  if (j.batch && m.folders) dir = path.join(dir, ...m.folders)
+  if (j.batch && m.folders)
+    dir = path.join(
+      dir,
+      ...(m.outputRoot ? path.relative(m.outputRoot, m.folder).split(path.sep) : m.folders)
+    )
+  const joining = j.tool === 'join'
+  if (joining && (clips.length < 2 || clips[0] !== m)) throw Error('请至少选择两个视频')
+  let manifest: string | undefined
   const isRange = j.tool === 'trim' || j.tool === 'gif'
-  const needsEncoder = j.tool === 'compress' || (j.tool === 'trim' && j.fine)
+  const needsEncoder = j.tool === 'compress' || ((j.tool === 'trim' || joining) && j.fine)
   const gpu = engine.devices.find((g) => !j.gpu || g === j.gpu)
-  const seconds = isRange ? Number((j.end - j.start).toFixed(3)) : m.duration
+  const seconds = isRange
+    ? Number((j.end - j.start).toFixed(3))
+    : joining
+      ? clips.reduce((sum, c) => sum + c.duration, 0)
+      : m.duration
   let error = engine.error
   if (isRange) {
     bounded(j.start, 0, m.duration)
@@ -57,11 +77,13 @@ export function planJob(j: Job, m: Media, dir: string, engine: Engine, exe: stri
       error: error || '未检测到可用的显卡编码器，请检查驱动或切换到免转码功能。',
     }
   const args = ['-hide_banner', '-nostdin', '-n', '-progress', 'pipe:1', '-nostats']
-  if (needsEncoder || j.tool === 'gif') args.push('-hwaccel', 'auto')
-  if (isRange) args.push('-ss', j.start.toFixed(3))
-  if (j.tool === 'gif') args.push('-t', seconds.toFixed(3))
-  args.push('-i', m.path)
-  if (j.tool === 'trim') args.push('-t', seconds.toFixed(3))
+  if (!joining) {
+    if (needsEncoder || j.tool === 'gif') args.push('-hwaccel', 'auto')
+    if (isRange) args.push('-ss', j.start.toFixed(3))
+    if (j.tool === 'gif') args.push('-t', seconds.toFixed(3))
+    args.push('-i', m.path)
+    if (j.tool === 'trim') args.push('-t', seconds.toFixed(3))
+  }
   const outputs: string[] = []
   function output(suffix: string, extension: string) {
     let idx = 0,
@@ -78,6 +100,41 @@ export function planJob(j: Job, m: Media, dir: string, engine: Engine, exe: stri
   const encodedAudio = j.mute ? [] : ['-c:a', 'aac', '-b:a', '192k']
   const label = labels[j.tool]
   switch (j.tool) {
+    case 'join': {
+      if (!j.fine) {
+        if (!compatible(clips)) error = '视频或音轨参数不同，请切换到兼容拼接。'
+        manifest = manifestFor(clips)
+        args.push(
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-protocol_whitelist',
+          'file',
+          '-i',
+          'clips.ffconcat',
+          ...video,
+          ...audio,
+          '-c',
+          'copy'
+        )
+        output(label, ext)
+      } else {
+        const sound = !j.mute && clips.some((c) => c.audio)
+        for (const c of clips) args.push('-hwaccel', 'auto', '-i', c.path)
+        args.push(
+          '-filter_complex',
+          joinFilter(clips, sound),
+          '-map',
+          '[v]',
+          ...videoOptions(gpu!, false)
+        )
+        if (sound) args.push('-map', '[a]', ...encodedAudio)
+        args.push('-movflags', '+faststart')
+        output(label, '.mp4')
+      }
+      break
+    }
     case 'trim':
       args.push(
         ...video,
@@ -166,5 +223,12 @@ export function planJob(j: Job, m: Media, dir: string, engine: Engine, exe: stri
   }
   // This is display text only. The process always receives an argv array.
   const command = [exe, ...args].map((s) => (/^[\w.:/\\?+-]+$/.test(s) ? s : '"' + s + '"')).join(' ')
-  return { args, outputs, seconds, command, error }
+  return {
+    args,
+    outputs,
+    seconds,
+    command: manifest ? command + '\n\n# clips.ffconcat\n' + manifest : command,
+    error,
+    manifest,
+  }
 }

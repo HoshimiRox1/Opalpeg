@@ -24,6 +24,19 @@ export function jobsFor(
   ranges: Record<string, Range>,
   autoRate: boolean
 ): Job[] {
+  if (tool === 'join') {
+    if (targets.length < 2) return []
+    return [
+      {
+        ...settings,
+        tool,
+        input: targets[0].path,
+        clips: targets.map((m) => m.path),
+        start: 0,
+        end: targets.reduce((t, m) => t + m.duration, 0),
+      },
+    ]
+  }
   return targets.map((m) => ({
     ...settings,
     ...(autoRate ? { bitrate: defaultSettings(tool, m).bitrate } : {}),

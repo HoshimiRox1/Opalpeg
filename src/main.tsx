@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ListVideo,
   Scissors,
   Shrink,
   Eraser,
@@ -36,6 +37,7 @@ import {
   tools,
 } from './model'
 import { getRange, jobsFor, summarize } from './batch'
+import { Sequence } from './Sequence'
 import { Library } from './Library'
 import { Player } from './Player'
 import { Timeline } from './Timeline'
@@ -44,6 +46,7 @@ import logo from './logo.svg'
 import './style.css'
 
 const icons = {
+  join: ListVideo,
   trim: Scissors,
   compress: Shrink,
   clean: Eraser,
@@ -120,7 +123,7 @@ function Toolbar({ tool, choose, busy }: { tool: Tool; choose: (t: Tool) => void
           </div>
         ))}
         <p>
-          拖动时间轴两端选择范围，时间框支持输入秒数或时分秒。未勾选时处理当前素材。勾选视频或文件夹后，按目录批量导出，重名文件自动编号。
+          拖动时间轴两端选择范围，时间框支持输入秒数或时分秒。拼接按勾选顺序生成一段视频。其他工具未勾选时处理当前素材。勾选视频或文件夹后，按目录批量导出，重名文件自动编号。
         </p>
         <p>精确剪辑和压缩需要可用的 GPU 编码器。自动解码、滤镜、音频处理与 GIF 生成可能使用 CPU。</p>
       </dialog>
@@ -172,11 +175,15 @@ function App() {
   const [checked, check] = useState(new Set<string>())
   const [current, showTask] = useState<TaskProgress>()
   const [batchRate, setBatchRate] = useState<number>()
-  const batch = checked.size > 0
-  const targets = useMemo(
-    () => (batch ? items.filter((m) => checked.has(m.path)) : media ? [media] : []),
-    [batch, checked, items, media]
-  )
+  const joining = tool === 'join'
+  const [recent, setRecent] = useState(0)
+  const [reading, setReading] = useState(false)
+  const batch = !joining && checked.size > 0
+  const targets = useMemo(() => {
+    if (!joining) return batch ? items.filter((m) => checked.has(m.path)) : media ? [media] : []
+    const lookup = new Map(items.map((m) => [m.path, m]))
+    return Array.from(checked, (path) => lookup.get(path)!).filter(Boolean)
+  }, [joining, batch, checked, items, media])
   const [result, status] = useState<Result>()
   const video = useRef<HTMLVideoElement>(null)
   const ranged = tool === 'trim' || tool === 'gif'
@@ -275,6 +282,7 @@ function App() {
     const remaining = items.filter((item) => !removed.has(item.path))
     opal.forget([...removed])
     list(remaining)
+    if (!remaining.length) setRecent(0)
     check(new Set([...checked].filter((path) => !removed.has(path))))
     if (media && removed.has(media.path)) select(remaining[0])
     reset()
@@ -285,12 +293,30 @@ function App() {
     configure((prev) => Object.fromEntries(Object.entries(prev).filter(keep)))
     setProxies((prev) => Object.fromEntries(Object.entries(prev).filter(([path]) => !removed.has(path))))
   }
+  async function resume(next: Tool) {
+    setReading(true)
+    try {
+      const { items, paths } = await opal.resume()
+      list(items)
+      select(items[0])
+      check(new Set(paths.length > 1 || items[0].folder !== items[0].outputRoot ? paths : []))
+      switchTo(next)
+      reset()
+      if (paths.length < recent) fail('部分结果无法读取，已载入 ' + paths.length + ' 个视频。')
+      setRecent(0)
+    } catch (e) {
+      fail(formatError(e))
+    } finally {
+      setReading(false)
+    }
+  }
   async function run() {
     if (!job || !plan || error || busy) return
     processing(true)
     reset()
     try {
       const report = await opal.run(jobs)
+      setRecent(report.videos)
       status(summarize(report, jobs.length, batch))
       if (!report.cancelled) percent(100)
     } catch (e) {
@@ -302,12 +328,13 @@ function App() {
   }
   const error =
     engine?.error || (batch && silentCount > 0 && silentCount < jobs.length ? undefined : plan?.error)
+  const locked = busy || reading
   const command = busy && !converting && current?.command ? current.command : plan?.command || ''
   return (
     <>
       <Toolbar
         tool={tool}
-        busy={busy}
+        busy={locked}
         choose={(t) => {
           switchTo(t)
           reset()
@@ -315,6 +342,7 @@ function App() {
       />
       <main>
         <Library
+          joining={joining}
           items={items}
           selected={media}
           checked={checked}
@@ -323,7 +351,7 @@ function App() {
             reset()
           }}
           engine={engine}
-          busy={busy}
+          busy={locked}
           fail={fail}
           remove={remove}
           pick={pick}
@@ -347,7 +375,7 @@ function App() {
             </div>
             <Player
               media={playable}
-              convert={!busy && engine?.devices.length && playable === media ? makePreview : undefined}
+              convert={!locked && engine?.devices.length && playable === media ? makePreview : undefined}
               video={video}
               time={time}
               update={update}
@@ -358,7 +386,7 @@ function App() {
             media={playable}
             time={time}
             editable={ranged}
-            busy={busy}
+            busy={locked}
             seek={seek}
             range={range}
             change={(r) => {
@@ -375,7 +403,7 @@ function App() {
             <button
               title="重置设置"
               className="icon ml"
-              disabled={busy}
+              disabled={locked}
               onClick={() => {
                 if (batch && tool === 'compress') setBatchRate(undefined)
                 configure({ ...options, [key]: defaultSettings(tool, media) })
@@ -386,7 +414,18 @@ function App() {
               <RotateCcw />
             </button>
           </div>
-          <fieldset key={tool} disabled={busy} className="form">
+          <fieldset key={tool} disabled={locked} className="form">
+            {joining && (
+              <Sequence
+                clips={targets}
+                selected={media}
+                pick={pick}
+                change={(paths) => {
+                  check(new Set(paths))
+                  reset()
+                }}
+              />
+            )}
             {batch && (
               <div className="batchNote">
                 <b>已勾选 {jobs.length} 个视频</b>
@@ -446,7 +485,7 @@ function App() {
             </div>
             <button
               className="directory"
-              disabled={busy}
+              disabled={locked}
               title={dir}
               onClick={async () => {
                 directory(await opal.directory())
@@ -461,6 +500,34 @@ function App() {
               <div className={'message ' + (result.ok ? 'ok' : '')}>
                 <div>{result.ok && !batch ? '已导出 ' + result.message : result.message}</div>
                 <button className="icon" onClick={reset}>
+                  <X />
+                </button>
+              </div>
+            )}
+            {recent > 0 && !busy && (
+              <div className="nextStep">
+                <b>
+                  {reading
+                    ? '正在读取…'
+                    : (result ? '继续处理' : '上次导出') + (recent > 1 ? ' · ' + recent + ' 项' : '')}
+                </b>
+                {(['trim', 'compress', 'clean'] as const).map((next) => (
+                  <button
+                    key={next}
+                    disabled={reading}
+                    className="link"
+                    title={'载入上次导出的视频并打开' + tools[next]}
+                    onClick={() => resume(next)}
+                  >
+                    {next === 'trim' ? '剪辑' : next === 'clean' ? '清除元数据' : '压缩'}
+                  </button>
+                ))}
+                <button
+                  className="icon"
+                  title="收起继续处理"
+                  disabled={reading}
+                  onClick={() => setRecent(0)}
+                >
                   <X />
                 </button>
               </div>
@@ -491,7 +558,7 @@ function App() {
             <progress value={progress} max="100" />
             <button
               className={'solid action ' + (busy ? 'cancel' : '')}
-              disabled={!busy && (!plan || !!error)}
+              disabled={reading || (!busy && (!plan || !!error))}
               onClick={busy ? () => opal.cancel() : run}
             >
               {busy ? (
@@ -504,7 +571,11 @@ function App() {
                   <Download />
                   {batch ? '批量' : '开始'}
                   {tool === 'gif' ? '制作 GIF' : titles[tool]}
-                  {batch ? '（' + jobs.length + '）' : ''}
+                  {batch
+                    ? '（' + jobs.length + '）'
+                    : joining && targets.length
+                      ? '（' + targets.length + ' → 1）'
+                      : ''}
                 </>
               )}
             </button>

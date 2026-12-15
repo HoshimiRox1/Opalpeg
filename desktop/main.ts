@@ -60,9 +60,14 @@ app.whenReady().then(() => {
     }
   })
   const engine = detect(exe)
-  async function load(paths: string[], sample = false) {
+  async function load(paths: string[], sample = false, outputRoot?: string) {
     const items = await scan(exe, paths, sample)
     if (!items.length) return []
+    if (outputRoot)
+      for (const item of items) {
+        item.root = outputRoot
+        item.outputRoot = outputRoot
+      }
     const all = organize([...library.values()], items)
     library.clear()
     for (const item of all) library.set(item.path, item)
@@ -138,7 +143,15 @@ app.whenReady().then(() => {
   async function plan(job: Job) {
     const item = library.get(job.input)
     if (!item || (job.audio && !audios.has(job.audio))) throw Error('请重新导入素材')
-    return planJob(job, item, dir, await engine, exe)
+    const clips =
+      job.tool === 'join'
+        ? job.clips?.map((input) => {
+            const clip = library.get(input)
+            if (!clip) throw Error('拼接素材已移除，请重新选择')
+            return clip
+          })
+        : undefined
+    return planJob(job, item, dir, await engine, exe, clips)
   }
   ipcMain.handle('preview', (_, job) => plan(job))
   function update(task: TaskProgress) {
@@ -149,7 +162,24 @@ app.whenReady().then(() => {
   function finish() {
     if (!win.isDestroyed()) win.setProgressBar(-1)
   }
-  ipcMain.handle('run', (_, jobs: Job[]) => queue.run(exe, jobs, plan, update).finally(finish))
+  let recent: string[] = []
+  let outputRoot = ''
+  ipcMain.handle('run', async (_, jobs: Job[]) => {
+    const destination = dir
+    const report = await queue.run(exe, jobs, plan, update).finally(finish)
+    recent = report.outputs.filter((file) =>
+      extensions.includes(path.extname(file).slice(1).toLowerCase())
+    )
+    outputRoot = destination
+    return { ...report, videos: recent.length }
+  })
+  ipcMain.handle('resume', async () => {
+    const items = await load(recent, false, outputRoot)
+    const files = new Set(recent)
+    const paths = items.filter((item) => files.has(item.path)).map((item) => item.path)
+    if (!paths.length) throw Error('无法读取上次导出的视频，请检查文件是否已移动。')
+    return { items, paths }
+  })
   let cache: string | undefined
   ipcMain.handle('make-preview', async (_, input: string) => {
     const m = library.get(input)

@@ -108,3 +108,16 @@ test('cancel stops the queue before starting the next item', async () => {
   assert.equal(result.succeeded, 1)
   assert.equal(queue.active, false)
 })
+
+test('join produces a single ordered job and resumed batches stay in their original subfolders', () => {
+  const clips = [second, first]
+  assert.deepEqual(jobsFor([first], false, 'join', defaults, {}, false), [])
+  const sequence = jobsFor(clips, false, 'join', defaults, {}, false)
+  assert.equal(sequence.length, 1)
+  assert.deepEqual(sequence[0].clips, [second.path, first.path])
+  const result = source('outputs', '旅行/一天/湖区/片段_剪辑.mp4')
+  const [item] = organize([], [{ ...result, outputRoot: result.root }])
+  const [job] = jobsFor([item], true, 'clean', defaults, {}, false)
+  const plan = planJob(job, item, 'exports', { version: '7', devices: [] }, 'ffmpeg.exe')
+  assert.deepEqual(plan.outputs, [join('exports', '旅行', '一天', '湖区', '片段_剪辑_已清理.mp4')])
+})

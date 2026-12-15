@@ -1,5 +1,6 @@
 export const tools = {
   trim: '视频剪辑',
+  join: '视频拼接',
   compress: '视频压缩',
   clean: '清除元数据',
   split: '音画分离',
@@ -27,6 +28,9 @@ export interface Media {
   height: number
   fps: number
   audio: boolean
+  streamKey?: string
+  rotation?: number
+  outputRoot?: string
   sample?: boolean
 }
 export interface Range {
@@ -52,9 +56,11 @@ export type Settings = typeof defaults
 export interface Job extends Settings, Range {
   tool: Tool
   input: string
+  clips?: string[]
   batch?: boolean
 }
 export interface Plan {
+  manifest?: string
   args: string[]
   outputs: string[]
   seconds: number
@@ -78,12 +84,13 @@ export interface Bridge {
   init(): Promise<{ dir: string; samples: Media[] }>
   engine(): Promise<Engine>
   importFiles(kind: 'files' | 'folder' | 'drop', files?: File[]): Promise<Media[]>
+  resume(): Promise<{ items: Media[]; paths: string[] }>
   forget(inputs: string[]): void
   chooseAudio(): Promise<string>
   directory(): Promise<string>
   openDirectory(): Promise<string>
   preview(job: Job): Promise<Plan>
-  run(jobs: Job[]): Promise<QueueReport>
+  run(jobs: Job[]): Promise<QueueReport & { videos: number }>
   makePreview(input: string): Promise<string>
   cancel(): void
   progress(fn: (task: TaskProgress) => void): () => void

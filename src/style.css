@@ -1257,3 +1257,64 @@ dialog p {
     padding-block: 10px;
   }
 }
+.sequence {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sequence > .row:first-child {
+  margin-bottom: 4px;
+}
+.sequence .ml,
+.clip small {
+  font-size: 12px;
+  color: #667989;
+}
+.clip {
+  padding: 4px;
+  gap: 1px;
+  border-radius: 7px;
+  background: #f5f7fa;
+}
+.clip.current {
+  background: var(--mint);
+}
+.clip button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 7px;
+  font-size: 12px;
+}
+.clip b {
+  min-width: 17px;
+  color: var(--green);
+}
+.clip small {
+  margin-left: auto;
+}
+.clip .icon,
+.nextStep .icon {
+  width: 24px;
+  height: 26px;
+}
+.clip svg,
+.nextStep svg {
+  width: 14px;
+  height: 14px;
+}
+.nextStep {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+@media (max-width: 1120px) {
+  nav button {
+    padding-inline: 5px;
+  }
+  nav {
+    gap: 2px;
+  }
+}
